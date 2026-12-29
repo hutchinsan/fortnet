@@ -557,7 +557,7 @@ function spawnLoot(x, z, type, slot = Math.random() * 3 | 0, atY) {
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(.08, .08, 2.6, 6),
     new THREE.MeshBasicMaterial({ color:LOOT_COL[type], transparent:true, opacity:.4, depthWrite:false }));
   beam.position.y = 1.1; g.add(beam);
-  const y = atY ?? groundAt(x, z);
+  const y = atY === undefined ? groundAt(x, z) : floorBelow(x, atY, z);
   g.position.set(x, y + .6, z);
   world.add(g);
   loot.push({ type, slot, g, body, pos:g.position });
@@ -711,7 +711,7 @@ function makeActor(name, x, z, isPlayer, skin) {
   const model = makeModel(skin);
   world.add(model.root);
   const a = {
-    name, isPlayer, model, pos:V(x, groundAt(x, z), z), vel:V(), yaw:rand(-3.1, 3.1), pitch:0,
+    name, isPlayer, model, pos:V(x, groundAt(x, z), z), prev:V(), view:V(), vel:V(), yaw:rand(-3.1, 3.1), pitch:0,
     hp:100, shield:isPlayer ? 0 : rand(0, 50) | 0, mats:isPlayer ? 100 : 120, potions:0, alive:true, kills:0,
     crouch:false, grounded:true, slide:0, air:0, jumpBuf:0, land:0, fallV:0, mantle:null, walk:rand(0, 6), stepDist:0, swing:0, slot:-1,
     cool:0, reloading:0, drink:0, dead:0,
@@ -733,79 +733,137 @@ const low = a => a.crouch || a.slide > 0;
 const headHeight = a => low(a) ? 1.3 : 1.8;
 
 // ---------------- Physics ----------------
-const GRAVITY = 26, JUMP = 9.2;
+// Runs only in fixed FIXED-second steps. The body is an AABB (half width RADIUS),
+// resolved one axis at a time so it slides along whatever it hits.
+const FIXED = 1 / 60, GRAVITY = 26, JUMP = 9.2;
+const RADIUS = .4, STEP = .6, RAMP_STEP = .8, SLAB = .5, SNAP = .45, EPS = .001;
+const COYOTE = .12, JUMP_BUFFER = .12;
+const bodyHeight = a => low(a) ? 1.45 : 2.05;
+const inside = (c, x, z) => x >= c.x0 && x <= c.x1 && z >= c.z0 && z <= c.z1;
+/** Top of a collider at its closest point to (x, z). */
+const topAt = (c, x, z) => sloped(c) ? surfY(c, clamp(x, c.x0, c.x1), clamp(z, c.z0, c.z1)) : c.y1;
+/** Does a body with feet at (x, y, z) and height h overlap collider c? */
+function hits(c, x, y, z, h) {
+  if (x + RADIUS <= c.x0 + EPS || x - RADIUS >= c.x1 - EPS || z + RADIUS <= c.z0 + EPS || z - RADIUS >= c.z1 - EPS) return false;
+  const top = topAt(c, x, z);
+  return top > y + EPS && (sloped(c) ? top - SLAB : c.y0) < y + h - EPS;
+}
+/** Overlap that counts as being stuck: walkable slopes under the feet do not. */
+const stuckIn = (c, x, y, z, h) => hits(c, x, y, z, h) && !(sloped(c) && topAt(c, x, z) - y <= RAMP_STEP);
+const isStuck = (x, y, z, h) => [...nearby(x, z, RADIUS)].some(c => stuckIn(c, x, y, z, h));
+const isFree = (x, y, z, h) => y >= groundAt(x, z) - .05 && !isStuck(x, y, z, h);
+/** Highest surface at or just above height y under a point. */
+function floorBelow(x, y, z) {
+  let floor = groundAt(x, z);
+  for (const c of nearby(x, z)) if (inside(c, x, z)) { const t = topAt(c, x, z); if (t <= y + .5) floor = Math.max(floor, t); }
+  return floor;
+}
+/** Push a body out of geometry it is inside (new build, edit, spawn). False if there is no way out. */
+function depenetrate(a) {
+  const p = a.pos, H = bodyHeight(a);
+  const stuck = [...nearby(p.x, p.z, RADIUS)].filter(c => stuckIn(c, p.x, p.y, p.z, H));
+  if (!stuck.length) return true;
+  const xs = [p.x], ys = [p.y], zs = [p.z];
+  for (const c of stuck) {
+    xs.push(c.x0 - RADIUS, c.x1 + RADIUS); zs.push(c.z0 - RADIUS, c.z1 + RADIUS);
+    const top = topAt(c, p.x, p.z);
+    if (top - p.y <= WALL_H + .2) ys.push(top);
+  }
+  let best = null, cost = Infinity;
+  for (const x of new Set(xs)) for (const y of new Set(ys)) for (const z of new Set(zs)) {
+    const d = Math.abs(x - p.x) + Math.abs(y - p.y) + Math.abs(z - p.z);
+    if (d < cost && isFree(x, y, z, H)) { best = [x, y, z]; cost = d; }
+  }
+  if (!best) return false;
+  p.set(...best); a.vel.set(0, 0, 0);
+  return true;
+}
+/** Move along x or z, stepping up small ledges and stopping at anything taller. */
+function moveAxis(a, axis, d, H) {
+  if (!d) return;
+  const p = a.pos, prev = p[axis];
+  p[axis] += d;
+  for (const c of nearby(p.x, p.z, RADIUS)) {
+    if (!hits(c, p.x, p.y, p.z, H)) continue;
+    const top = topAt(c, p.x, p.z), rise = top - p.y;
+    if (sloped(c)) { if (rise <= RAMP_STEP) continue; }          // the vertical pass lifts us
+    else if (rise <= (a.grounded ? STEP : .25) &&
+             ![...nearby(p.x, p.z, RADIUS)].some(o => hits(o, p.x, top, p.z, H) && topAt(o, p.x, p.z) - top > STEP)) {
+      p.y = top; continue;                                       // step up: curbs, stairs, sills
+    }
+    const now = p[axis];
+    p[axis] = prev;
+    const already = hits(c, p.x, p.y, p.z, H);                   // depenetrate() handles those
+    p[axis] = now;
+    if (already) continue;
+    const lo = c[axis + '0'] - RADIUS, hi = c[axis + '1'] + RADIUS;
+    p[axis] = d > 0 && prev <= lo + .01 ? lo : d < 0 && prev >= hi - .01 ? hi : prev;
+    a.vel[axis] = 0;
+  }
+}
+/** Gravity, landing on the highest surface under the feet, and head bumps. */
+function moveY(a, dt, H) {
+  const p = a.pos, oldY = p.y, wasGrounded = a.grounded;
+  a.vel.y = Math.max(-55, a.vel.y - GRAVITY * dt);
+  p.y += a.vel.y * dt;
+  let floor = groundAt(p.x, p.z);
+  for (const c of nearby(p.x, p.z, RADIUS)) {
+    if (p.x + RADIUS <= c.x0 + EPS || p.x - RADIUS >= c.x1 - EPS || p.z + RADIUS <= c.z0 + EPS || p.z - RADIUS >= c.z1 - EPS) continue;
+    const top = topAt(c, p.x, p.z);
+    if (top <= oldY + (sloped(c) ? RAMP_STEP : .02)) {
+      if (!sloped(c) || inside(c, p.x, p.z)) floor = Math.max(floor, top);
+    } else if (a.vel.y > 0) {
+      const under = sloped(c) ? top - SLAB : c.y0;
+      if (oldY + H <= under + .05 && p.y + H > under) { p.y = under - H; a.vel.y = 0; }
+    }
+  }
+  // Land, or stay glued to the ground while walking downhill
+  if (a.vel.y <= 0 && (p.y <= floor || (wasGrounded && p.y - floor < SNAP))) {
+    p.y = floor; a.vel.y = 0; a.grounded = true;
+  } else {
+    if (p.y < floor) p.y = floor;                                // jumping up a slope
+    a.grounded = false;
+  }
+}
 /** Move an actor with gravity, collision, ledge mantling and fall damage. */
 function physics(a, dt) {
-  const R = .45, H = low(a) ? 1.45 : 2.05, p = a.pos;
+  const p = a.pos;
   if (a.mantle) {                                          // scripted pull-up over a ledge
     const m = a.mantle; m.t += dt / .35;
     const k = Math.min(1, m.t);
     p.lerpVectors(m.from, m.to, k * k);
     p.y = lerp(m.from.y, m.to.y, Math.min(1, k * 1.7));
-    a.vel.set(0, 0, 0);
+    a.vel.set(0, 0, 0); a.fallV = 0; a.air = 0;
     if (m.t >= 1) { a.mantle = null; a.grounded = true; }
     return;
   }
-  const wasGrounded = a.grounded;
-  a.vel.y = Math.max(-55, a.vel.y - GRAVITY * dt);
-  const steps = Math.ceil(Math.max(Math.hypot(a.vel.x, a.vel.z), Math.abs(a.vel.y)) * dt / .25) || 1;
-  const h = dt / steps;
-  for (let s = 0; s < steps; s++) {
-    p.x += a.vel.x * h; p.z += a.vel.z * h;
-    const near = nearby(p.x, p.z, R);
-    for (const c of near) {                                // horizontal push-out
-      const cx = clamp(p.x, c.x0, c.x1), cz = clamp(p.z, c.z0, c.z1);
-      let dx = p.x - cx, dz = p.z - cz;
-      const d2 = dx*dx + dz*dz;
-      if (d2 >= R*R) continue;
-      if (sloped(c)) {
-        const sy = surfY(c, p.x, p.z);
-        if (sy <= p.y + .8 || sy - .5 >= p.y + H) continue;
-      } else if (c.y1 <= p.y + .55 || c.y0 >= p.y + H) continue;
-      if (d2 > 1e-8) { const d = Math.sqrt(d2); p.x += dx/d * (R-d); p.z += dz/d * (R-d); }
-      else {                                               // centre inside: exit nearest face
-        const l = p.x - c.x0, r = c.x1 - p.x, f = p.z - c.z0, b = c.z1 - p.z, m = Math.min(l, r, f, b);
-        if (m === l) p.x = c.x0 - R; else if (m === r) p.x = c.x1 + R; else if (m === f) p.z = c.z0 - R; else p.z = c.z1 + R;
-      }
-    }
-    const oldY = p.y;
-    p.y += a.vel.y * h;
-    let floor = groundAt(p.x, p.z);
-    for (const c of near) {
-      if (p.x < c.x0 - .25 || p.x > c.x1 + .25 || p.z < c.z0 - .25 || p.z > c.z1 + .25) continue;
-      const top = sloped(c) ? surfY(c, p.x, p.z) : c.y1;
-      if (top <= oldY + (sloped(c) ? .8 : .55)) floor = Math.max(floor, top);
-      else if (a.vel.y > 0) {                              // bonk head
-        const under = sloped(c) ? top - .3 : c.y0;
-        if (oldY + H <= under + .1 && p.y + H > under) { p.y = under - H; a.vel.y = 0; }
-      }
-    }
-    // Land, or stick to slopes while walking downhill
-    if (p.y <= floor || (a.grounded && a.vel.y <= 0 && p.y - floor < .45)) {
-      if (!a.grounded) a.fallV = Math.min(a.fallV, a.vel.y);
-      p.y = floor; a.vel.y = 0; a.grounded = true;
-    } else a.grounded = false;
-  }
-  if (a.grounded) {
-    if (!wasGrounded && a.fallV < -6) {
-      a.land = Math.min(1, -a.fallV / 22);
-      sfx('step', a.isPlayer ? null : a.pos);
-      if (a.fallV < -23) damage(a, Math.round((-a.fallV - 23) * 4), null, 'fall');
-    }
-    a.fallV = 0; a.air = 0;
-  } else { a.air += dt; a.fallV = Math.min(a.fallV, a.vel.y); }
+  // No standing up into a ceiling
+  if (!low(a) && isStuck(p.x, p.y, p.z, 2.05) && !isStuck(p.x, p.y, p.z, 1.45)) a.crouch = true;
+  depenetrate(a);
+  const H = bodyHeight(a), wasGrounded = a.grounded, impact = a.vel.y - GRAVITY * dt;
+  moveAxis(a, 'x', a.vel.x * dt, H);
+  moveAxis(a, 'z', a.vel.z * dt, H);
+  moveY(a, dt, H);
   p.x = clamp(p.x, -HALF + 3, HALF - 3); p.z = clamp(p.z, -HALF + 3, HALF - 3);
+  if (!a.grounded) { a.air += dt; a.fallV = Math.min(a.fallV, a.vel.y); return; }
+  const fall = Math.min(a.fallV, impact);
+  a.fallV = 0; a.air = 0;
+  if (!wasGrounded && fall < -6) {
+    a.land = Math.min(1, -fall / 22);
+    sfx('step', a.isPlayer ? null : a.pos);
+    if (fall < -23) damage(a, Math.round((-fall - 23) * 4), null, 'fall');
+  }
 }
 /** Grab a ledge in front of the actor if it is within reach and has head room. */
 function tryMantle(a, dx, dz) {
   const x = a.pos.x + dx * .9, z = a.pos.z + dz * .9;
   let top = -Infinity;
   for (const c of nearby(x, z))
-    if (!sloped(c) && c.kind !== 'tree' && x >= c.x0 && x <= c.x1 && z >= c.z0 && z <= c.z1 && c.y1 <= a.pos.y + 2.4) top = Math.max(top, c.y1);
+    if (!sloped(c) && c.kind !== 'tree' && inside(c, x, z) && c.y1 <= a.pos.y + 2.4) top = Math.max(top, c.y1);
   if (top < a.pos.y + .8) return false;
   const tx = a.pos.x + dx * 1.2, tz = a.pos.z + dz * 1.2;
-  for (const c of nearby(tx, tz))
-    if (tx > c.x0 - .2 && tx < c.x1 + .2 && tz > c.z0 - .2 && tz < c.z1 + .2 && c.y0 < top + 1.4 && c.y1 > top + .3) return false;
+  // Room to pull straight up, and room to end up on the far side
+  if (!isFree(a.pos.x, top, a.pos.z, 1.45) || !isFree(tx, top, tz, 1.45)) return false;
   a.mantle = { t:0, from:a.pos.clone(), to:V(tx, top, tz) };
   return true;
 }
@@ -815,7 +873,7 @@ const tmpT = V();
 /** Procedural walk, run, crouch, slide, jump, mantle, aim and death poses. */
 function animate(a, dt) {
   const m = a.model, speed = Math.hypot(a.vel.x, a.vel.z);
-  m.root.position.copy(a.pos);
+  m.root.position.copy(a.view || a.pos);
   m.root.rotation.y += angDiff(a.yaw, m.root.rotation.y) * Math.min(1, dt * 18);
   // Legs turn toward the movement direction; walking backwards reverses the cycle
   let twist = 0, dirSign = 1;
@@ -878,7 +936,8 @@ function animateDead(a, dt) {
   m.body.rotation.x = k * k * 1.5;
   m.legL.shin.rotation.x = -Math.sin(k * Math.PI) * 1.2;
   m.legR.shin.rotation.x = -Math.sin(k * Math.PI) * .7;
-  a.pos.y = damp(a.pos.y, groundAt(a.pos.x, a.pos.z) + .12 * k, a.pos.y - groundAt(a.pos.x, a.pos.z) < 3 ? 4 : 0, dt);
+  const floor = floorBelow(a.pos.x, a.pos.y, a.pos.z);    // bodies rest on floors, not under them
+  a.pos.y = damp(a.pos.y, floor + .12 * k, 8, dt);
   m.root.position.copy(a.pos);
   if (a.dead > 2.5) world.remove(m.root);
 }
@@ -992,6 +1051,8 @@ function destroyBuild(b) {
   if (edit?.b === b) endEdit(false);
   const mid = V(b.rx0 + CELL/2, b.base + 1, b.rz0 + CELL/2);
   burst(mid, 0xc98b4a, 18, 5); sfx('break', mid);
+  for (const l of loot)                                  // drop loot that was resting on it
+    if (Math.hypot(l.pos.x - mid.x, l.pos.z - mid.z) < CELL) l.pos.y = floorBelow(l.pos.x, l.pos.y - .6, l.pos.z) + .6;
 }
 /** Trees and rocks. */
 function destroyCollider(c) {
@@ -1233,6 +1294,17 @@ function construct(b) {
     b.cols.push(addCollider(c));
   }
 }
+/** Move everyone out of a changed build. False (nobody moved) if someone would be sealed in. */
+function shoveActors(b) {
+  const moved = [];
+  for (const a of actors) {
+    if (!a.alive || !b.cols.some(c => stuckIn(c, a.pos.x, a.pos.y, a.pos.z, bodyHeight(a)))) continue;
+    moved.push([a, a.pos.clone()]);
+    if (!depenetrate(a)) { for (const [m, at] of moved) m.pos.copy(at); return false; }
+    a.mantle = null; a.prev.copy(a.pos);
+  }
+  return true;
+}
 function buildValid(a, p) {
   if (a.mats < COST || builds.has(p.key)) return false;
   if (Math.abs(p.rx0) > HALF - 10 || Math.abs(p.rz0) > HALF - 10) return false;
@@ -1245,6 +1317,11 @@ function placeBuild(a, p) {
   const b = { ...p, owner:a, hp:BUILD_HP, off:new Set(), cols:[], mesh:new THREE.Group(), shake:0 };
   world.add(b.mesh); builds.set(b.key, b);
   construct(b);
+  if (!shoveActors(b)) {
+    b.cols.forEach(removeCollider); builds.delete(b.key); world.remove(b.mesh);
+    a.mats += COST;
+    return false;
+  }
   sfx('build', a.isPlayer ? null : a.pos);
   burst(V(b.rx0 + CELL/2, b.base + 1, b.rz0 + CELL/2), 0xe8c18a, 6, 3);
   return true;
@@ -1326,6 +1403,7 @@ function endEdit(confirm) {
   scene.remove(group);
   b.mesh.visible = true;
   if (!confirm || !builds.has(b.key) || sel.size >= tileCount(b.type)) return;
+  const oldOff = b.off, oldDir = b.dir;
   if (b.type === 'stairs' && path.length > 1) {
     // Uphill runs from the first tile dragged over toward the last
     const a = path[0], z = path[path.length - 1], dx = z % 2 - a % 2, dz = (z >> 1) - (a >> 1);
@@ -1333,6 +1411,7 @@ function endEdit(confirm) {
   }
   b.off = b.type === 'stairs' ? new Set() : new Set(sel);
   construct(b);
+  if (!shoveActors(b)) { b.off = oldOff; b.dir = oldDir; construct(b); return flash('SOMEONE IS IN THE WAY', 1.2, 20); }
   sfx('build');
 }
 
@@ -1385,6 +1464,17 @@ function botThink(b) {
   if (time > ai.strafeAt) { ai.strafe = [-1, 0, 1][Math.random() * 3 | 0]; ai.strafeAt = time + rand(.5, 1.6); }
   if (Math.hypot(b.pos.x - ai.goal.x, b.pos.z - ai.goal.z) < 4 || Math.random() < .015) newWander(b);
 }
+/** Turn the wanted direction until the way ahead is walkable. */
+function steer(b, mx, mz) {
+  const side = b.ai.strafe || 1, p = b.pos;
+  for (const turn of [0, .8, -.8, 1.6, -1.6]) {
+    const s = Math.sin(turn * side), c = Math.cos(turn * side), x = mx * c - mz * s, z = mx * s + mz * c;
+    const len = Math.hypot(x, z) || 1, ax = p.x + x / len * 1.2, az = p.z + z / len * 1.2;
+    const blocked = [...nearby(ax, az, RADIUS)].some(o => hits(o, ax, p.y, az, 2.05) && topAt(o, ax, az) - p.y > RAMP_STEP);
+    if (!blocked && groundAt(ax, az) > -.5) return [x, z];
+  }
+  return [mx, mz];
+}
 function updateBot(b, dt) {
   const ai = b.ai;
   if ((ai.think -= dt) <= 0) { ai.think = rand(.2, .35); botThink(b); }
@@ -1408,7 +1498,9 @@ function updateBot(b, dt) {
   }
   const len = Math.hypot(mx, mz);
   if (len > 1) { mx /= len; mz /= len; }
+  if (len > .1) [mx, mz] = steer(b, mx, mz);
   b.vel.x = mx * speed; b.vel.z = mz * speed;
+  b.crouch = false;
   b.yaw += angDiff(faceYaw, b.yaw) * Math.min(1, dt * 7);
 
   // Stuck: hop, then pick another way around
@@ -1632,7 +1724,7 @@ function press(code) {
   }
   if (is('edit')) return startEdit();
   if (is('fire')) clicked = true;
-  if (is('jump')) p.jumpBuf = .14;
+  if (is('jump')) p.jumpBuf = JUMP_BUFFER;
   if (is('crouch')) {
     crouchOn = !crouchOn;
     if (p.grounded && Math.hypot(p.vel.x, p.vel.z) > 7.5) {        // sprint + crouch = slide
@@ -1770,8 +1862,8 @@ function updatePlayer(dt) {
     // Momentum carries the slide; slopes speed it up or slow it down
     p.slide -= dt;
     const v = Math.hypot(p.vel.x, p.vel.z) || 1, ux = p.vel.x / v, uz = p.vel.z / v;
-    const slope = groundAt(p.pos.x, p.pos.z) - groundAt(p.pos.x + ux, p.pos.z + uz);
-    const nv = Math.min(17, v + (slope * 22 - 7) * dt);
+    const slope = p.grounded ? p.pos.y - floorBelow(p.pos.x + ux, p.pos.y + .4, p.pos.z + uz) : 0;   // builds count too
+    const nv = Math.min(17, v + (p.grounded ? clamp(slope, -1, 1) * 22 - 7 : 0) * dt);
     if (slope > .08 && p.crouch) p.slide = Math.max(p.slide, .3);
     p.vel.x = ux * nv; p.vel.z = uz * nv;
     if (nv < 4) p.slide = 0;
@@ -1785,7 +1877,7 @@ function updatePlayer(dt) {
   p.jumpBuf -= dt;
   if (p.jumpBuf > 0 && !p.mantle) {
     if (f > 0 && tryMantle(p, -sin, -cos)) { p.jumpBuf = 0; p.slide = 0; sfx('jump'); }
-    else if (p.grounded || (p.air < .12 && p.vel.y <= 0)) {
+    else if (p.grounded || (p.air < COYOTE && p.vel.y <= 0)) {
       p.vel.y = JUMP; p.grounded = false; p.air = 1; p.jumpBuf = 0; p.slide = 0; crouchOn = false; sfx('jump');
     }
   }
@@ -1811,21 +1903,41 @@ function updatePlayerActions(dt) {
   }
   clicked = false;
 }
+let camDist = 4;
+/** Place the third-person camera behind `pos` without letting it enter geometry. */
+function cameraPose(pos, dt = 0) {
+  const p = player, dir = lookDir(), right = V(Math.cos(p.yaw), 0, -Math.sin(p.yaw)), up = V(0, 1, 0);
+  // Start inside the body and rise toward the head, so a low ceiling can't swallow the pivot
+  const base = V(pos.x, Math.min(camY, pos.y + 1.2), pos.z);
+  const lift = Math.max(0, camY - base.y);
+  const roof = raycast(base, up, lift + .2, p, false);
+  const head = base.clone().setY(base.y + clamp(roof.t - .2, 0, lift));
+  const off = right.clone().multiplyScalar(p.aiming ? .65 : .9).addScaledVector(dir, p.aiming ? -1.9 : -3.9);
+  off.y += .2;
+  const dist = off.length(), ray = off.clone().divideScalar(dist);
+  // Five rays act as a fat probe, so the near plane doesn't slice through corners
+  let free = dist;
+  for (const [u, v] of [[0, 0], [.25, 0], [-.25, 0], [0, .25], [0, -.25]]) {
+    const end = off.clone().addScaledVector(right, u); end.y += v;
+    const len = end.length();
+    const hit = raycast(head, end.divideScalar(len), len, p, false);
+    if (hit.solid) free = Math.min(free, Math.max(0, hit.t - .2) * dist / len);
+  }
+  // Pull in instantly, ease back out
+  camDist = free < camDist ? free : damp(camDist, free, 8, dt);
+  camera.position.copy(head).addScaledVector(ray, camDist);
+  camera.rotation.set(p.pitch, p.yaw, 0, 'YXZ');
+  camera.updateMatrixWorld();
+  return head;
+}
 function updateCamera(dt) {
-  const p = player;
+  const p = player, at = p.view;
   // Recoil nudges the view up, then settles back
   const kick = recoil * Math.min(1, dt * 20); recoil -= kick;
   p.pitch = clamp(p.pitch + kick * .35, -1.35, 1.35);
   const h = p.slide > 0 ? 1.3 : p.crouch ? 1.55 : 2.05;
-  camY = Math.abs(camY - (p.pos.y + h)) > 5 ? p.pos.y + h : damp(camY, p.pos.y + h - p.land * .12, 18, dt);
-  const dir = lookDir(), right = V(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
-  const head = V(p.pos.x, camY, p.pos.z);
-  const want = head.clone().addScaledVector(right, p.aiming ? .65 : .9).addScaledVector(dir, p.aiming ? -1.9 : -3.9);
-  want.y += .2;
-  const off = want.clone().sub(head), dist = off.length(); off.divideScalar(dist);
-  const hit = raycast(head, off, dist, p, false);
-  camera.position.copy(head).addScaledVector(off, hit.solid ? Math.max(.3, hit.t - .25) : dist);
-  camera.rotation.set(p.pitch, p.yaw, 0, 'YXZ');
+  camY = Math.abs(camY - (at.y + h)) > 5 ? at.y + h : damp(camY, at.y + h - p.land * .12, 18, dt);
+  const head = cameraPose(at, dt);
   const run = Math.hypot(p.vel.x, p.vel.z) > 8 ? 5 : 0;
   const fov = p.aiming ? cfg.fov - 22 : cfg.fov + run;
   if (Math.abs(camera.fov - fov) > .05) { camera.fov = damp(camera.fov, fov, 12, dt); camera.updateProjectionMatrix(); }
@@ -1959,19 +2071,28 @@ function newMatch(botCount = 29, botSkill = 1) {
     actors.push(b);
     newWander(b);
   }
-  camY = player.pos.y + 2;
+  for (const a of actors) { depenetrate(a); a.prev.copy(a.pos); a.view.copy(a.pos); }
+  camY = player.pos.y + 2; camDist = 4; acc = 0;
   paintMiniBg();
 }
 
-/** One simulation step of a live match. */
+/** One fixed simulation step of a live match. */
 function step(dt) {
   time += dt; matchTime += dt;
+  for (const a of actors) a.prev.copy(a.pos);
   updatePlayer(dt);
   for (const a of actors) if (!a.isPlayer && a.alive) updateBot(a, dt);
   updateStorm(dt);
   updateLoot(time);
+  if (state !== 'play') return;
+  cameraPose(player.pos);                    // aim from the simulated position
+  updatePlayerActions(dt);
+}
+/** Per rendered frame: interpolate between the last two steps, then animate. */
+function present(dt, alpha) {
   for (const a of actors) {
     if (!a.alive) { if (a.dead < 2.6) animateDead(a, dt); continue; }
+    a.view.lerpVectors(a.prev, a.pos, alpha);
     if (!a.isPlayer) {                       // skip work and draw calls for distant bots
       const d = a.pos.distanceTo(player.pos);
       a.model.root.visible = d < 260;
@@ -1982,17 +2103,18 @@ function step(dt) {
     animate(a, dt);
   }
   updateCamera(dt);
-  if (state === 'play') updatePlayerActions(dt);
   for (const b of builds.values()) if (b.shake > 0) { b.shake -= dt; b.mesh.position.x = b.shake > 0 ? rand(-.05, .05) : 0; }
 }
 
-let last = performance.now();
+let last = performance.now(), acc = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(.05, Math.max(0, (now - last) / 1000)); last = now;
 
-  if (state === 'play') step(dt);
-  else if (state === 'over') for (const a of actors) if (!a.alive && a.dead < 2.6) animateDead(a, dt);
+  if (state === 'play') {
+    for (acc += dt; acc >= FIXED && state === 'play'; acc -= FIXED) step(FIXED);
+    present(dt, acc / FIXED);
+  } else if (state === 'over') for (const a of actors) if (!a.alive && a.dead < 2.6) animateDead(a, dt);
   const menu = state === 'menu';
   stage.visible = menu;
   if (menu) {
