@@ -53,7 +53,7 @@ function steer(b, mx, mz) {
   for (const turn of [0, .8, -.8, 1.6, -1.6]) {
     const s = Math.sin(turn * side), c = Math.cos(turn * side), x = mx * c - mz * s, z = mx * s + mz * c;
     const len = Math.hypot(x, z) || 1, ax = p.x + x / len * 1.2, az = p.z + z / len * 1.2;
-    const blocked = [...nearby(ax, az, RADIUS)].some(o => hits(o, ax, p.y, az, 2.05) && topAt(o, ax, az) - p.y > RAMP_STEP);
+    const blocked = [...nearby(ax, az, RADIUS)].some(o => hits(o, ax, p.y, az, STAND) && topAt(o, ax, az) - p.y > RAMP_STEP);
     if (!blocked && groundAt(ax, az) > -.5) return [x, z];
   }
   return [mx, mz];

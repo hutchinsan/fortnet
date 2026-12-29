@@ -43,8 +43,8 @@ function skinGeos(k) {
                   ['box',k.accent, -.11,.38,-.152, .1,.07,.02], ['box',shade(k.top,-.1), -.09,.16,-.12, .11,.09,.02], ['box',shade(k.top,-.1), .09,.16,-.12, .11,.09,.02],
                   ['ring',shade(k.top,-.14), 0,.535,0, .19,.4,.17], ['ring',dark, 0,.06,0, .36,.3,.25],
                   ['box',dark, -.13,.38,-.133, .05,.34,.03], ['box',dark, .13,.38,-.133, .05,.34,.03],
-                  ['box',k.pants, 0,.31,.21, .32,.4,.17], ['box',shade(k.pants,.09), 0,.22,.305, .23,.17,.05], ['box',k.accent, 0,.46,.215, .33,.14,.19],
-                  ['box',dark, 0,.42,.315, .06,.07,.02], ['tube',k.accent, 0,.56,.2, .11,.36,.11, Math.PI/2], ['box',shade(k.pants,-.1), -.185,.24,.2, .07,.18,.1], ['box',shade(k.pants,-.1), .185,.24,.2, .07,.18,.1]]),
+                  ['box',k.pants, 0,.31,.18, .27,.36,.11], ['box',shade(k.pants,.09), 0,.23,.243, .19,.15,.035], ['box',k.accent, 0,.45,.185, .28,.12,.13],
+                  ['box',dark, 0,.42,.255, .05,.06,.02], ['tube',k.accent, 0,.535,.18, .085,.29,.085, Math.PI/2], ['box',shade(k.pants,-.1), -.155,.24,.17, .06,.16,.08], ['box',shade(k.pants,-.1), .155,.24,.17, .06,.16,.08]]),
     head:  merge([['tube',k.skin, 0,.03,0, .12,.13,.12], ['ball',k.skin, 0,.2,0, .31,.34,.32], ['ball',k.skin, 0,.13,-.035, .24,.2,.24],
                   ['ball',k.skin, 0,.172,-.163, .048,.065,.062], ['ball',lip, 0,.112,-.148, .085,.024,.028], ['ball',shade(lip,-.15), 0,.114,-.158, .065,.006,.012], ...eyes, ...hat]),
     upArm: merge([['ball',k.top, 0,-.01,0, .17,.17,.17], ['tube',k.top, 0,-.16,0, .135,.32,.135], ['ring',k.accent, 0,-.1,0, .13,.35,.13]]),
@@ -98,6 +98,7 @@ function makeModel(skin) {
   const arm = x => { const up = joint(spine, x, .46, 0, g.upArm); return { up, fore:joint(up, 0, -.31, 0, g.foreArm), x }; };
   const gunPivot = joint(spine, .15, .36, 0);      // weapon pitches around the shoulder
   const hand = joint(gunPivot, 0, 0, -.32);
+  body.scale.set(.82, .92, .82);                  // slim enough to slip through edits
   return { root, body, hips, spine, head, legL:leg(-.11), legR:leg(.11), armL:arm(-.27), armR:arm(.27), gunPivot, hand, meshes, shadow:true };
 }
 
@@ -123,22 +124,25 @@ function makeActor(name, x, z, isPlayer, skin) {
   world.add(model.root);
   const a = {
     name, isPlayer, model, pos:V(x, groundAt(x, z), z), prev:V(), view:V(), vel:V(), yaw:rand(-3.1, 3.1), pitch:0,
-    hp:100, shield:isPlayer ? 0 : rand(0, 50) | 0, mats:isPlayer ? 100 : 120, potions:0, alive:true, kills:0,
+    hp:100, shield:isPlayer ? 0 : rand(0, 50) | 0, alive:true, kills:0,
+    mat:'wood', mats:{ wood:isPlayer ? 100 : 120, brick:0, metal:0 },
+    inv:isPlayer ? Array(SLOTS).fill(null) : [newGun(0, rollTier()), newGun(1, rollTier()), newGun(2, rollTier()), null, null],
+    ammo:isPlayer ? [0, 0, 0] : [999, 999, 999],
     crouch:false, grounded:true, slide:0, air:0, jumpBuf:0, land:0, fallV:0, mantle:null, walk:rand(0, 6), stepDist:0, swing:0, slot:-1,
-    cool:0, reloading:0, drink:0, dead:0,
-    guns:WEAPONS.map(w => ({ ammo:w.mag, reserve:isPlayer ? w.mag * 3 : 999, tier:0, readyAt:0 }))
+    cool:0, reloading:0, drink:0, dead:0
   };
   setSlot(a, isPlayer ? PICK : 1 + (Math.random() * 3 | 0));
   return a;
 }
-const gunIndex = a => a.slot >= 1 && a.slot <= 3 ? a.slot - 1 : -1;
 function setSlot(a, s) {
   if (a.slot === s) return;
   a.slot = s; a.reloading = 0; a.drink = 0;
-  a.cool = Math.max(.2, (a.guns[s - 1]?.readyAt || 0) - time);   // each gun keeps its own fire delay
+  const it = s === PICK ? null : a.inv[s - 1];
+  a.cool = Math.max(.2, (it?.readyAt || 0) - time);   // each gun keeps its own fire delay
   a.model.hand.clear();
-  a.model.hand.add(gunModel(s));
+  if (s === PICK) a.model.hand.add(gunModel(0));
+  else if (it) a.model.hand.add(gunModel(it.kind === 'gun' ? it.id + 1 : 4));
 }
 
 const low = a => a.crouch || a.slide > 0;
-const headHeight = a => low(a) ? 1.3 : 1.8;
+const headHeight = a => low(a) ? 1.15 : 1.66;

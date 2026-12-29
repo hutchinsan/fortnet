@@ -48,21 +48,26 @@ function animate(a, dt) {
 
   // Arms: pose the weapon, then let IK place both hands on it
   a.swing = Math.max(0, a.swing - dt * 2.6);
-  const g = a.slot, pivot = m.gunPivot;
+  const held = a.slot === PICK ? null : heldItem(a);
+  const g = a.slot === PICK ? 'pick' : held ? held.kind : 'none', pivot = m.gunPivot;
   pivot.position.y = .36 + breathe + (a.grounded ? Math.abs(s) * amp * .02 : 0);
   let px = a.pitch + lean, pz = -.32;
-  if (g === PICK) { const sw = a.swing > 0 ? Math.sin((1 - a.swing) * Math.PI) : 0; px = .35 + (a.swing > 0 ? 1.1 - sw * 2.2 : 0); pz = -.3; }
+  if (g === 'pick') { const sw = a.swing > 0 ? Math.sin((1 - a.swing) * Math.PI) : 0; px = .35 + (a.swing > 0 ? 1.1 - sw * 2.2 : 0); pz = -.3; }
   else if (a.reloading > 0) { px -= .55 + Math.sin(time * 14) * .06; }
-  else if (g === POTION) { px = a.drink > 0 ? .9 : -.2; pz = -.25; }
+  else if (g === 'potion') { px = a.drink > 0 ? .9 : -.2; pz = -.25; }
   else if (run > .5 && a.cool <= 0 && !a.aiming) { px = -.45; }
   set(pivot, 'x', px, 18);
-  m.hand.position.z = damp(m.hand.position.z, pz + (a.cool > 0 && g >= 1 && g <= 3 ? Math.min(a.cool, .1) * .5 : 0), 25, dt);
+  m.hand.position.z = damp(m.hand.position.z, pz + (a.cool > 0 && g === 'gun' ? Math.min(a.cool, .1) * .5 : 0), 25, dt);
   pivot.updateMatrix();
   m.hand.updateMatrix();
   const grip = (x, y, z) => tmpT.set(x, y, z).applyMatrix4(m.hand.matrix).applyMatrix4(pivot.matrix);
+  if (g === 'none') {                       // empty hands swing at the sides
+    reach(m.armR, tmpT.set(.3, -.12, s * amp * .25));
+    return reach(m.armL, tmpT.set(-.3, -.12, -s * amp * .25));
+  }
   reach(m.armR, grip(.02, -.08, .02));
-  if (g === POTION) reach(m.armL, tmpT.set(-.3, -.1, -.05 + s * amp * .2));
-  else reach(m.armL, grip(-.04, -.05, g === PICK ? -.2 : g === 3 ? -.2 : -.38));
+  if (g === 'potion') reach(m.armL, tmpT.set(-.3, -.1, -.05 + s * amp * .2));
+  else reach(m.armL, grip(-.04, -.05, g === 'pick' || held.id === 2 ? -.2 : -.38));
 }
 /** Fall over backwards, then disappear. */
 function animateDead(a, dt) {
@@ -95,8 +100,12 @@ function eliminate(t, by, cause) {
   if (by) { by.kills++; feed(`<b style="color:${by.isPlayer ? '#ffd83b' : '#fff'}">${by.name}</b> ▸ ${cause} ▸ ${t.name}`); }
   else feed(cause === 'fall' ? `${t.name} forgot about gravity` : `${t.name} got eaten by the storm`);
   if (by?.isPlayer) flash(`ELIMINATED ${t.name}`, 2.2);
-  spawnLoot(t.pos.x + .8, t.pos.z, 'weapon', Math.max(0, gunIndex(t)), t.pos.y);
-  spawnLoot(t.pos.x - .8, t.pos.z, Math.random() < .5 ? 'potion' : 'mats', 0, t.pos.y);
+  // Drop loot in a ring: the held gun (bots) or everything (you), plus materials
+  const items = t.isPlayer ? t.inv.filter(Boolean) : [heldItem(t) || t.inv[0]].filter(Boolean);
+  const drops = items.map(it => it.kind === 'gun' ? ['weapon', newGun(it.id, it.tier)] : ['potion', null]);
+  if (!t.isPlayer && Math.random() < .5) drops.push(['potion', null]);
+  for (const m of MAT_IDS) if (t.mats[m] >= 10) drops.push(['mats', { mat:m, n:Math.min(150, t.mats[m]) }]);
+  drops.forEach(([type, data], i) => spawnLoot(t.pos.x + Math.cos(i * 1.9) * 1.1, t.pos.z + Math.sin(i * 1.9) * 1.1, type, data, t.pos.y));
   if (t.isPlayer) endMatch(false, alive.length + 1, by, cause);
   else if (player.alive && alive.length === 1) endMatch(true, 1);
 }

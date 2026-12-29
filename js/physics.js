@@ -3,9 +3,10 @@
 // Runs only in fixed FIXED-second steps. The body is an AABB (half width RADIUS),
 // resolved one axis at a time so it slides along whatever it hits.
 const FIXED = 1 / 60, GRAVITY = 26, JUMP = 9.2;
-const RADIUS = .4, STEP = .6, RAMP_STEP = .8, SLAB = .5, SNAP = .45, EPS = .001;
+const RADIUS = .3, STEP = .6, RAMP_STEP = .8, SLAB = .5, SNAP = .45, EPS = .001;
 const COYOTE = .12, JUMP_BUFFER = .12;
-const bodyHeight = a => low(a) ? 1.45 : 2.05;
+const STAND = 1.85, DUCK = 1.3;
+const bodyHeight = a => low(a) ? DUCK : STAND;
 const inside = (c, x, z) => x >= c.x0 && x <= c.x1 && z >= c.z0 && z <= c.z1;
 /** Top of a collider at its closest point to (x, z). */
 const topAt = (c, x, z) => sloped(c) ? surfY(c, clamp(x, c.x0, c.x1), clamp(z, c.z0, c.z1)) : c.y1;
@@ -105,7 +106,7 @@ function physics(a, dt) {
     return;
   }
   // No standing up into a ceiling
-  if (!low(a) && isStuck(p.x, p.y, p.z, 2.05) && !isStuck(p.x, p.y, p.z, 1.45)) a.crouch = true;
+  if (!low(a) && isStuck(p.x, p.y, p.z, STAND) && !isStuck(p.x, p.y, p.z, DUCK)) a.crouch = true;
   depenetrate(a);
   const H = bodyHeight(a), wasGrounded = a.grounded, impact = a.vel.y - GRAVITY * dt;
   moveAxis(a, 'x', a.vel.x * dt, H);
@@ -130,7 +131,7 @@ function tryMantle(a, dx, dz) {
   if (top < a.pos.y + .8) return false;
   const tx = a.pos.x + dx * 1.2, tz = a.pos.z + dz * 1.2;
   // Room to pull straight up, and room to end up on the far side
-  if (!isFree(a.pos.x, top, a.pos.z, 1.45) || !isFree(tx, top, tz, 1.45)) return false;
+  if (!isFree(a.pos.x, top, a.pos.z, DUCK) || !isFree(tx, top, tz, DUCK)) return false;
   a.mantle = { t:0, from:a.pos.clone(), to:V(tx, top, tz) };
   return true;
 }

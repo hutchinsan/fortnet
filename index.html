@@ -40,6 +40,8 @@
   <div id="locker" class="panel hidden"><h3>LOCKER</h3><div id="skins"></div><p style="opacity:.7;margin-top:10px">Drag the background to spin your character.</p></div>
 </div>
 <div id="settings" class="panel hidden"></div>
+<div id="inventory" class="hidden"><h3>INVENTORY</h3><div id="invslots"></div><h3>MATERIALS</h3><div id="invmats"></div>
+  <p id="invammo"></p><p class="hint">Click two slots to swap them. Click a material to build with it.</p><button id="invclose" class="small">CLOSE</button></div>
 <div id="pause" class="screen hidden"><h1>PAUSED</h1>
   <button id="resume">RESUME</button><button id="opts">SETTINGS</button><button id="quit">LEAVE MATCH</button></div>
 <div id="end" class="screen hidden"><h1 id="endtitle"></h1><p id="endinfo"></p><button id="restart">RESTART</button><button id="tolobby">BACK TO LOBBY</button></div>
@@ -53,7 +55,7 @@
     try { window.THREE = await import(url); break; } catch (e) { console.warn(e); }
   }
   if (!window.THREE) return fail('THREE.JS FAILED TO LOAD, CHECK CONNECTION');
-  for (const name of ['config', 'audio', 'geometry', 'world', 'scenery', 'characters', 'physics', 'actors', 'combat',
+  for (const name of ['config', 'audio', 'geometry', 'world', 'scenery', 'characters', 'physics', 'actors', 'inventory', 'combat',
                       'building', 'bots', 'storm', 'hud', 'input', 'lobby', 'main']) {
     await new Promise((done, error) => {
       const s = document.createElement('script');

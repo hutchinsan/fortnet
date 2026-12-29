@@ -18,7 +18,7 @@ function dressLobby() {
   model.hand.add(gunModel(1));
   stage.add(model.root);
   lobbyGuy = { model, pos:V(), vel:V(), yaw:0, pitch:-.35, grounded:true, slide:0, air:0, land:0, walk:0, stepDist:0,
-    swing:0, slot:1, cool:0, reloading:0, drink:0, crouch:false };
+    swing:0, slot:1, inv:[newGun(0)], cool:0, reloading:0, drink:0, crouch:false };
 }
 function renderLocker() {
   const hex = c => '#' + c.toString(16).padStart(6, '0');
@@ -73,7 +73,7 @@ function finishRebind(code) {
   rebinding = null;
   if (code) {
     // Swap with whatever already used this input (aim and reset may share)
-    const shares = (a, b) => (a === 'aim' && b === 'reset') || (a === 'reset' && b === 'aim');
+    const rmb = ['aim', 'reset', 'material'], shares = (a, b) => rmb.includes(a) && rmb.includes(b);
     for (const [other] of BINDS) if (other !== id && cfg.binds[other] === code && !shares(id, other)) cfg.binds[other] = cfg.binds[id];
     cfg.binds[id] = code; save();
   }
