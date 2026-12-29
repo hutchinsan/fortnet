@@ -69,22 +69,12 @@ function raycast(o, d, max, shooter, withActors = true) {
   return hit;
 }
 function damageCollider(c, amount) {
-  const b = c.build;                       // only player and bot builds take damage
+  const b = c.build;                       // houses and builds take damage
   if (!b) return;
+  const was = cracked(b);
   b.hp -= amount;
-  b.shake = .15;
-  b.skin.material = b.hp < BUILD_HP * .5 ? woodDark : wood;
-  if (b.hp <= 0) destroyBuild(b);
-}
-function destroyBuild(b) {
-  if (!builds.has(b.key)) return;
-  b.cols.forEach(removeCollider);
-  builds.delete(b.key); world.remove(b.mesh); clearBuildMesh(b);
-  if (edit?.b === b) endEdit(false);
-  const mid = V(b.rx0 + CELL/2, b.base + 1, b.rz0 + CELL/2);
-  burst(mid, 0xc98b4a, 18, 5); sfx('break', mid);
-  for (const l of loot)                                  // drop loot that was resting on it
-    if (Math.hypot(l.pos.x - mid.x, l.pos.z - mid.z) < CELL) l.pos.y = floorBelow(l.pos.x, l.pos.y - .6, l.pos.z) + .6;
+  if (b.hp <= 0) return destroyBuild(b);
+  if (cracked(b) !== was) chunkOf(b).dirty = true;
 }
 /** Trees and rocks. */
 function destroyCollider(c) {
@@ -140,16 +130,16 @@ function updateFx(dt) {
 
 // ---------------- Shooting ----------------
 function startReload(a) {
-  const i = gunIndex(a), g = a.guns[i];
-  if (i < 0 || a.reloading > 0 || g.ammo >= WEAPONS[i].mag || g.reserve <= 0) return;
+  const i = gunIndex(a), g = heldItem(a);
+  if (i < 0 || a.reloading > 0 || g.ammo >= WEAPONS[i].mag || a.ammo[i] <= 0) return;
   a.reloading = WEAPONS[i].reload;
   if (a.isPlayer) sfx('reload');
 }
 function updateGun(a, dt) {
   a.cool -= dt;
   if (a.reloading > 0 && (a.reloading -= dt) <= 0) {
-    const i = gunIndex(a), g = a.guns[i], n = Math.min(WEAPONS[i].mag - g.ammo, g.reserve);
-    g.ammo += n; if (a.isPlayer) { g.reserve -= n; sfx('reload'); }
+    const i = gunIndex(a), g = heldItem(a), n = Math.min(WEAPONS[i].mag - g.ammo, a.ammo[i]);
+    g.ammo += n; if (a.isPlayer) { a.ammo[i] -= n; sfx('reload'); }
   }
 }
 /**
@@ -157,9 +147,9 @@ function updateGun(a, dt) {
  * `extra` adds inaccuracy (bots, jumping), `scale` scales damage.
  */
 function fire(a, aim, extra = 0, scale = 1) {
-  const gi = gunIndex(a), w = WEAPONS[gi], g = a.guns[gi];
+  const gi = gunIndex(a), w = WEAPONS[gi], g = heldItem(a);
   if (!w || a.cool > 0 || a.reloading > 0) return false;
-  if (g.ammo <= 0) { startReload(a); if (a.isPlayer && g.reserve <= 0) { sfx('click'); a.cool = .3; flash('OUT OF AMMO', .6, 20); } return false; }
+  if (g.ammo <= 0) { startReload(a); if (a.isPlayer && a.ammo[gi] <= 0) { sfx('click'); a.cool = .3; flash('OUT OF AMMO', .6, 20); } return false; }
   g.ammo--; a.cool = w.rate; g.readyAt = time + w.rate;
 
   const eye = V(a.pos.x, a.pos.y + headHeight(a) - .15, a.pos.z);
@@ -185,7 +175,7 @@ function fire(a, aim, extra = 0, scale = 1) {
       burst(end, 0x66ccff, 3, 3);
     } else {
       if (h.col) damageCollider(h.col, dmg);
-      burst(end, h.col?.build ? 0xc98b4a : 0xd8d0b0, 2, 2.5);
+      burst(end, h.col?.build ? MATERIALS[h.col.build.mat].chip : 0xd8d0b0, 2, 2.5);
     }
   }
   for (const [t, e] of hits) {
@@ -207,7 +197,7 @@ function fire(a, aim, extra = 0, scale = 1) {
 function swingPickaxe(a, aimDir) {
   if (a.cool > 0) return;
   a.cool = .45; a.swing = 1;
-  const eye = V(a.pos.x, a.pos.y + 1.5, a.pos.z);
+  const eye = V(a.pos.x, a.pos.y + 1.4, a.pos.z);
   const h = raycast(eye, aimDir, 3.6, a);
   if (!h.solid) return;
   const at = eye.clone().addScaledVector(aimDir, h.t);
@@ -216,14 +206,21 @@ function swingPickaxe(a, aimDir) {
     damage(h.actor, 20, a, 'PICKAXE');
   } else if (h.col) {
     const c = h.col;
-    sfx('chop'); burst(at, c.kind === 'rock' ? 0xbbbbbb : 0xc98b4a, 6, 3);
+    const mat = c.build?.mat || c.harvest || (c.kind === 'rock' ? 'brick' : 'wood');
+    sfx('chop'); burst(at, MATERIALS[mat].chip, 6, 3);
+    let gain = 0;
     if (c.kind === 'tree' || c.kind === 'rock') {
-      c.hp -= 25;
-      let gain = 8;
+      c.hp -= 25; gain = 8;
       if (c.hp <= 0) { gain += 15; destroyCollider(c); }
-      a.mats = Math.min(999, a.mats + gain);
-      damageNumber(at, '+' + gain, '#e8b878');
-    } else damageCollider(c, 50);
+    } else if (c.harvest) gain = 6;
+    else if (c.build) {
+      if (!c.build.owner) gain = c.build.hp <= 75 ? 14 : 7;     // houses give materials, player builds don't
+      damageCollider(c, 75);
+    }
+    if (gain) {
+      a.mats[mat] = Math.min(MAT_MAX, a.mats[mat] + gain);
+      damageNumber(at, '+' + gain, '#' + MATERIALS[mat].chip.toString(16).padStart(6, '0'));
+    }
   }
 }
 

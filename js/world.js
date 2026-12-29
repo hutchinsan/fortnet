@@ -188,93 +188,51 @@ function solid(x, y, z, w, h, d, color, tex = 'plain') {
   visual(x, y + h/2, z, w, h, d, color, 0, 0, tex);
   addCollider({ kind:'solid', x0:x-w/2, x1:x+w/2, y0:y, y1:y+h, z0:z-d/2, z1:z+d/2 });
 }
-const TRIM = 0xf4ecd8, FRAME = 0x5b3b24;
-/** House: textured walls, trimmed doors and windows, furniture, stepped gable roof. */
-function house(x, z, w, d, wallCol, roofCol, floors = 1) {
-  const t = .4, h = 3.6, door = 2.4, side = (w - door) / 2, tex = Math.random() < .5 ? 'brick' : 'planks';
-  const top = 2 + floors * h;
-  visual(x, 1.95, z, w + .7, .3, d + .7, 0x8d8a85, 0, 0, 'brick');           // foundation
-  visual(x, 2.11, z, w - .3, .05, d - .3, 0x9c6f45, 0, 0, 'planks');          // wooden floor
+const FRAME = 0x5b3b24, TRIM = 0xf4ecd8;
+const HOUSE_STYLES = [
+  ['wood', 0xe6b876], ['wood', 0x8fc3d1], ['wood', 0xf1e3c6], ['wood', 0x9cc98a],
+  ['brick', 0xc96a50], ['brick', 0xd9a066], ['brick', 0xb9b2a8], ['metal', 0xaebdcb], ['metal', 0x8fa6c9]
+];
+const WINDOW = [4], DOOR = [1, 4];
+/** A house built on the grid: nx by nz cells. Every wall, floor, ramp and roof can be broken. */
+function house(x, z, nx, nz, floors = 1) {
+  const [mat, tint] = pickOf(HOUSE_STYLES), roofTint = pickOf(ROOFS);
+  const gx = Math.round(x / CELL - nx / 2), gz = Math.round(z / CELL - nz / 2), door = nx >> 1;
   for (let f = 0; f < floors; f++) {
-    const y = 2 + f * h;
-    for (const s of [-1, 1]) {
-      const fz = z + s * d/2, fx = x + s * w/2;
-      for (const e of [-1, 1]) solid(x + e * (door/2 + side/2), y, fz, side, h, t, wallCol, tex);
-      solid(x, y + 2.7, fz, door, h - 2.7, t, wallCol, tex);
-      for (const e of [-1, 1]) visual(x + e * door/2, y + 1.35, fz, .16, 2.7, t + .14, TRIM);   // door frame
-      visual(x, y + 2.75, fz, door + .34, .18, t + .16, TRIM);
-      if (!f) {                                                              // awning and lamp
-        visual(x, y + 3.05, fz + s * .65, door + 1.1, .12, 1.2, roofCol, 0, s * .22, 'shingle');
-        visual(x + door/2 + .45, y + 2.2, fz + s * .3, .2, .32, .2, 0xffe27a);
-      }
-      solid(fx, y, z, t, 1.2, d - t, wallCol, tex);
-      solid(fx, y + 2.5, z, t, h - 2.5, d - t, wallCol, tex);
-      for (const e of [-1, 0, 1]) solid(fx, y + 1.2, z + e * (d/2 - d/10), t, 1.3, d/5, wallCol, tex);
-      for (const e of [-1, 1]) {                                             // window frames and shutters
-        const wz = z + e * d/5, ww = d/5;
-        visual(fx, y + 1.2, wz, t + .3, .12, ww + .2, TRIM);
-        visual(fx, y + 2.52, wz, t + .2, .12, ww + .2, TRIM);
-        for (const k of [-1, 1]) {
-          visual(fx, y + 1.86, wz + k * ww/2, t + .12, 1.32, .1, TRIM);
-          visual(fx + s * .26, y + 1.86, wz + k * (ww/2 + .3), .09, 1.34, .42, roofCol, 0, 0, 'planks');
-        }
-      }
-      for (const e of [-1, 1]) visual(x + e * w/2, y + h/2, fz, .5, h, .5, TRIM);   // corner posts
-      visual(x, y + h - .1, fz, w + .3, .2, t + .16, TRIM);
-      visual(fx, y + h - .1, z, t + .16, .2, d, TRIM);
+    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++)
+      if (!(f && i === 0 && j === 0)) worldPiece('floor', gx + i, gz + j, f, 0, 'wood', 0xb98a58);   // gap for the ramp
+    for (let i = 0; i < nx; i++) {
+      worldPiece('wall', gx + i, gz, f, 0, mat, tint, !f && i === door ? DOOR : WINDOW);
+      worldPiece('wall', gx + i, gz + nz - 1, f, 2, mat, tint, !f && i === door ? DOOR : (i + f) % 2 ? [] : WINDOW);
     }
-    if (f < floors - 1) {                              // next floor with a stairwell on the -x side
-      const sx = x - w/2 + 1.3;
-      solid((sx + 1.1 + x + w/2) / 2, y + h - .3, z, x + w/2 - sx - 1.1, .3, d - t, 0xb58a5a, 'planks');
-      const rz0 = z - CELL/2;
-      addCollider({ kind:'ramp', dir:2, base:y, rx0:sx - 1.1, rz0, x0:sx - 1.1, x1:sx + 1.1, z0:rz0, z1:rz0 + CELL, y0:y, y1:y + WALL_H });
-      visual(sx, y + h/2 - .12, z, 2.2, .25, Math.hypot(CELL, h), 0x8a5f38, Math.PI, Math.atan2(h, CELL), 'planks');
-      for (let i = 0; i < 9; i++) visual(sx, y + (i + .5) * h/9, rz0 + (i + .5) * CELL/9, 2.25, .14, CELL/9 + .04, 0xc99a66, 0, 0, 'planks');
+    for (let j = 0; j < nz; j++) {
+      worldPiece('wall', gx, gz + j, f, 1, mat, tint, j % 2 ? [] : WINDOW);
+      worldPiece('wall', gx + nx - 1, gz + j, f, 3, mat, tint, j % 2 ? [] : WINDOW);
     }
-    // furniture and a rug
-    const back = z - d/2 + .75, right = x + w/2 - .8;
-    visual(x + .4, y + .15, z, w * .4, .03, d * .34, roofCol);
-    solid(right - .1, y, z + .4, 1.1, .55, 2, 0x6e4a30, 'planks');                 // bed
-    visual(right - .1, y + .64, z + .55, 1.02, .18, 1.6, pickOf(WALLS));
-    visual(right - .1, y + .7, z - .35, .8, .18, .4, 0xffffff);
-    visual(x - door/2 - .9, y + 1.1, back - .2, 1.3, 2.2, .35, FRAME, 0, 0, 'planks');   // shelf
-    for (let i = 0; i < 9; i++) visual(x - door/2 - 1.35 + (i % 3) * .45, y + .55 + (i / 3 | 0) * .65, back - .04, .3, .4, .2, pickOf(WALLS));
-    if (floors === 1) {
-      visual(x - w/2 + 1.3, y + .9, z, 1.4, .1, 1.4, 0xc99a66, 0, 0, 'planks');      // table
-      visual(x - w/2 + 1.3, y + .45, z, .2, .9, .2, FRAME);
-      for (const s of [-1, 1]) { visual(x - w/2 + 1.3, y + .5, z + s, .55, .08, .55, FRAME); visual(x - w/2 + 1.3, y + .85, z + s * 1.24, .55, .65, .08, FRAME); }
-    }
+    if (f < floors - 1) worldPiece('stairs', gx, gz, f, 2, 'wood', 0xc99a66);
   }
-  // Roof: eaves, then tiers you can walk up like a gable
-  solid(x, top, z, w + 1, .35, d + 1, roofCol, 'shingle');
-  visual(x, top, z, w + 1.12, .14, d + 1.12, TRIM);
-  for (let i = 1; i <= 3; i++) {
-    const depth = (d + 1) * (1 - i * .25);
-    solid(x, top + .35 + (i - 1) * .4, z, w + 1 - i * .12, .4, depth, roofCol, 'shingle');
-    for (const s of [-1, 1]) visual(x, top + .35 + (i - 1) * .4, z + s * depth/2, w + 1.02 - i * .12, .1, .14, TRIM);
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    worldPiece('floor', gx + i, gz + j, floors, 0, 'wood', 0x9a7048);
+    worldPiece('roof', gx + i, gz + j, floors, 0, mat === 'metal' ? 'metal' : 'wood', roofTint);
   }
-  visual(x, top + 1.62, z, w + .7, .14, .35, FRAME);                                  // ridge beam
-  solid(x - w/2 + 1.2, top + .35, z - d/5, .8, 1.9, .8, 0x9a5a48, 'brick');           // chimney
-  visual(x - w/2 + 1.2, top + 2.32, z - d/5, 1, .18, 1, 0x555555);
-  solid(x + w/2 - 1.2, 2, z - d/2 + 1.2, 1.2, 1.1, 1.2, 0xb5793a, 'planks');   // crate
-  chestSpots.push([x + w/2 - 1.2, floors > 1 ? 2 + h : 2, floors > 1 ? z + d/2 - 1.4 : z + d/2 - 1.2]);
+  // Furniture, kept clear of the doors and the ramp
+  const right = (gx + nx) * CELL - 1, back = (gz + nz) * CELL - .6, mid = (gz + nz/2) * CELL;
+  visual((gx + nx/2) * CELL, 2.17, mid, nx * CELL * .4, .03, nz * CELL * .35, roofTint);
+  solid(right, 2.15, mid + .5, 1, .5, 2.1, 0x6e4a30, 'planks');
+  visual(right, 2.72, mid + .35, .94, .16, 1.7, pickOf(WALLS));
+  visual(right, 2.76, mid + 1.25, .8, .16, .4, 0xffffff);
+  visual(right - 2, 3.25, back + .2, 1.3, 2.2, .35, FRAME, 0, 0, 'planks');
+  for (let i = 0; i < 9; i++) visual(right - 2.45 + (i % 3) * .45, 2.7 + (i / 3 | 0) * .65, back + .04, .3, .4, .2, pickOf(WALLS));
+  chestSpots.push([right - .2, GRID_Y + (floors - 1) * WALL_H + .15, back - .7]);
 }
-/** Lookout tower with cross bracing, railing and a canopy. */
+/** Lookout tower: one cell, two storeys, half walls on top. */
 function tower(x, z) {
-  for (const a of [-1, 1]) for (const b of [-1, 1]) solid(x + a*2, 2, z + b*2, .5, 9, .5, 0x8a5a2b, 'planks');
-  const len = Math.hypot(4, 4), ang = Math.atan2(4, 4);
-  for (const s of [-1, 1]) for (const y of [4.5, 8.5]) for (const k of [-1, 1]) {
-    visual(x, y, z + s * 2, .18, .18, len, 0x6e4522, Math.PI/2, k * ang);
-    visual(x + s * 2, y, z, .18, .18, len, 0x6e4522, 0, k * ang);
-  }
-  solid(x, 11, z, 5.5, .4, 5.5, 0xb5793a, 'planks');
-  for (const s of [-1, 1]) {
-    visual(x, 12.3, z + s * 2.65, 5.5, .14, .14, FRAME); visual(x + s * 2.65, 12.3, z, .14, .14, 5.5, FRAME);
-    for (let i = -2; i <= 2; i++) { visual(x + i * 1.32, 11.85, z + s * 2.65, .12, .9, .12, FRAME); visual(x + s * 2.65, 11.85, z + i * 1.32, .12, .9, .12, FRAME); }
-    for (const k of [-1, 1]) visual(x + s * 2.4, 12.7, z + k * 2.4, .18, 2.6, .18, FRAME);
-    visual(x, 14.35, z + s * 1.5, 6, .16, 3.2, 0x8c3b2a, 0, s * .28, 'shingle');
-  }
-  chestSpots.push([x, 11.4, z]);
+  const gx = Math.floor(x / CELL), gz = Math.floor(z / CELL);
+  for (let f = 0; f < 2; f++) for (let d = 0; d < 4; d++) worldPiece('wall', gx, gz, f, d, 'wood', 0xb5793a, d === 0 && !f ? DOOR : [3, 4, 5]);
+  worldPiece('stairs', gx, gz, 0, 0, 'wood', 0xc99a66);
+  worldPiece('floor', gx, gz, 2, 0, 'wood', 0xb5793a);
+  for (let d = 0; d < 4; d++) worldPiece('wall', gx, gz, 2, d, 'wood', 0xb5793a, [3, 4, 5, 6, 7, 8]);
+  chestSpots.push([(gx + .5) * CELL, GRID_Y + 2 * WALL_H + .15, (gz + .5) * CELL]);
 }
 let chestSpots;
 const WALLS = [0xd9744a, 0xe8c15a, 0x6fb7c9, 0xaab4bf, 0xc4453c, 0xf1e3c6, 0x8e6bd1, 0x7bb661];
@@ -287,9 +245,9 @@ function makeBuildings() {
     lots.forEach(([dx, dz], k) => {
       const x = p.x + dx, z = p.z + dz;
       if (k === 5 && i % 2) return tower(x, z);
-      if (k === 4 && i % 3 === 0) return house(x, z, 16, 13, pickOf(WALLS), pickOf(ROOFS), 2);
+      if (k === 4 && i % 3 === 0) return house(x, z, 3, 2, 2);
       if (k === 5) return;
-      house(x, z, rand(8, 12) | 0, rand(8, 11) | 0, pickOf(WALLS), pickOf(ROOFS), Math.random() < .4 ? 2 : 1);
+      house(x, z, 2, 2, Math.random() < .4 ? 2 : 1);
     });
     for (let k = 0; k < 6; k++) {                       // fences and crates in the yards
       const x = p.x + rand(-28, 28), z = p.z + rand(-28, 28);
@@ -326,25 +284,26 @@ function openChest(ch) {
   world.remove(ch.g); chests.splice(chests.indexOf(ch), 1);
   burst(ch.pos.clone().setY(ch.pos.y + .7), 0xffd83b, 20, 4);
   sfx('pickup', ch.pos);
-  ['weapon', 'potion', 'mats'].forEach((t, i) => spawnLoot(ch.pos.x + (i - 1) * .9, ch.pos.z + .9, t, undefined, ch.pos.y));
+  [['weapon', newGun(Math.random() * 3 | 0, 1 + (Math.random() * 3 | 0))], ['potion', null], ['mats', { mat:pickOf(MAT_IDS), n:40 }]]
+    .forEach(([t, data], i) => spawnLoot(ch.pos.x + (i - 1) * .9, ch.pos.z + .9, t, data, ch.pos.y));
 }
 
 // ---------------- Loot ----------------
-const LOOT_COL = { weapon:0xffd83b, potion:0x2a9dff, mats:0xc98b4a };
-function spawnLoot(x, z, type, slot = Math.random() * 3 | 0, atY) {
+const LOOT_COL = { potion:0x2a9dff, mats:0xc98b4a };
+function spawnLoot(x, z, type, data, atY) {
   const g = new THREE.Group(), body = new THREE.Group();
-  if (type === 'weapon') body.add(gunModel(slot + 1));
-  else if (type === 'potion') { box(body, .4, .5, .4, 0x2a9dff); box(body, .18, .18, .18, 0xffffff, 0, .34); }
-  else for (let i = 0; i < 3; i++) box(body, .9, .14, .22, 0xc98b4a, 0, i * .16, 0).rotation.y = i * .5;
+  if (type === 'weapon') body.add(gunModel(data.id + 1));
+  else if (type === 'potion') body.add(gunModel(4));
+  else for (let i = 0; i < 3; i++) box(body, .9, .14, .22, MATERIALS[data.mat].chip, 0, i * .16, 0).rotation.y = i * .5;
   body.scale.setScalar(1.3);
   g.add(body);
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(.08, .08, 2.6, 6),
-    new THREE.MeshBasicMaterial({ color:LOOT_COL[type], transparent:true, opacity:.4, depthWrite:false }));
+    new THREE.MeshBasicMaterial({ color:type === 'weapon' ? RARITY[data.tier].hex : LOOT_COL[type], transparent:true, opacity:.45, depthWrite:false }));
   beam.position.y = 1.1; g.add(beam);
   const y = atY === undefined ? groundAt(x, z) : floorBelow(x, atY, z);
   g.position.set(x, y + .6, z);
   world.add(g);
-  loot.push({ type, slot, g, body, pos:g.position });
+  loot.push({ type, data, g, body, pos:g.position, delay:0 });
 }
 function removeLoot(l) {
   world.remove(l.g);
@@ -352,33 +311,32 @@ function removeLoot(l) {
   loot.splice(loot.indexOf(l), 1);
 }
 function makeLoot() {
-  const types = ['weapon', 'potion', 'mats'];
-  for (let i = 0; i < 330; i++) {
+  for (let i = 0; i < 420; i++) {
     let x, z;
-    if (i < 120) { const p = POIS[i % POIS.length]; x = p.x + rand(-28, 28); z = p.z + rand(-28, 28); }
+    if (i < 170) { const p = POIS[i % POIS.length]; x = p.x + rand(-28, 28); z = p.z + rand(-28, 28); }
     else do { x = rand(-330, 330); z = rand(-330, 330); } while (groundAt(x, z) < .5 || Math.hypot(x, z) > 345);
-    spawnLoot(x, z, types[i % 3]);
+    const kind = i % 3;
+    if (kind === 0) spawnLoot(x, z, 'weapon', newGun(Math.random() * 3 | 0, rollTier()));
+    else if (kind === 1) spawnLoot(x, z, 'potion', null);
+    else spawnLoot(x, z, 'mats', { mat:pickOf(MAT_IDS), n:30 });
   }
 }
-function updateLoot(t) {
+function updateLoot(t, dt) {
   for (let i = loot.length - 1; i >= 0; i--) {
     const l = loot[i];
     l.body.rotation.y = t * 1.5 + i;
     l.body.position.y = Math.sin(t * 2.5 + i) * .12;
+    if ((l.delay -= dt) > 0) continue;
     for (const a of actors) {
       if (!a.alive || Math.hypot(a.pos.x - l.pos.x, a.pos.z - l.pos.z) > 1.5 || Math.abs(a.pos.y + .6 - l.pos.y) > 2) continue;
-      if (l.type === 'potion') { if (a.potions >= 3) continue; a.potions++; }
-      else if (l.type === 'mats') { if (a.mats >= 999) continue; a.mats = Math.min(999, a.mats + 30); }
-      else {
-        const w = a.guns[l.slot];
-        w.reserve += WEAPONS[l.slot].mag * 2;
-        w.tier = Math.min(3, w.tier + 1);
-      }
-      if (a.isPlayer) {
-        sfx('pickup');
-        flash(l.type === 'potion' ? '+1 SHIELD POTION' : l.type === 'mats' ? '+30 WOOD'
-          : `${WEAPONS[l.slot].name} ★${a.guns[l.slot].tier} + AMMO`, 1, 18);
-      }
+      // Bots only grab materials, potions and better versions of their guns
+      let text = null;
+      if (!a.isPlayer && l.type === 'weapon') {
+        const own = a.inv.find(it => it?.kind === 'gun' && it.id === l.data.id);
+        if (own && own.tier < l.data.tier) { own.tier = l.data.tier; text = ''; }
+      } else text = collect(a, l);
+      if (text === null) continue;
+      if (a.isPlayer) { sfx('pickup'); flash(text, 1, 18); }
       removeLoot(l);
       break;
     }

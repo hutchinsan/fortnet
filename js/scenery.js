@@ -11,6 +11,7 @@ function makeStreets() {
       const s = n % 2 ? 1 : -1, x = a.x + ux * d - uz * s * 5.5, z = a.z + uz * d + ux * s * 5.5, y = groundAt(x, z);
       if (y < .7) continue;
       solid(x, y - .2, z, .24, 4.4, .24, 0x3b424d);
+      [...colliders].at(-1).harvest = 'metal';
       visual(x + uz * s * .45, y + 4.15, z - ux * s * .45, .5, .22, .5, 0x3b424d);
       visual(x + uz * s * .45, y + 3.98, z - ux * s * .45, .34, .14, .34, 0xffe9a0);
     }
@@ -25,8 +26,10 @@ function makeStreets() {
   }
 }
 function car(x, z, color) {
+  const before = new Set(colliders);
   solid(x, 2.35, z, 2.1, .75, 4.2, color);
   solid(x, 3.1, z + .3, 1.9, .7, 2.1, 0x9fd6f5);
+  for (const c of colliders) if (!before.has(c)) c.harvest = 'metal';
   visual(x, 3.86, z + .3, 1.98, .14, 2.18, color);
   for (const s of [-1, 1]) {
     for (const k of [-.72, .3, 1.32]) visual(x + s * .95, 3.45, z + k, .1, .72, .12, color);

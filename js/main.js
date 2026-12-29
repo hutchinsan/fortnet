@@ -12,12 +12,13 @@ function newMatch(botCount = 29, botSkill = 1) {
   }
   world = new THREE.Group(); scene.add(world);
   hash = new Map(); colliders = new Set(); builds = new Map(); loot = []; chests = []; actors = [];
+  resetBuilding(); toggleInventory(false);
   seed = rand(0, 1000); skill = botSkill;
   matchTime = 0; hurt = hitT = msgT = recoil = 0; building = false; crouchOn = false; mapOpen = false;
   $('feed').innerHTML = ''; hudCache = '';
   numbers.forEach(n => n.life = 0);
 
-  makeTerrain(); makeBuildings(); makeProps(); makeLoot(); makeChests(); makeScenery();
+  makeTerrain(); makeBuildings(); supportDirty = false; makeProps(); makeLoot(); makeChests(); makeScenery();
   resetStorm();
 
   const spot = () => {
@@ -55,7 +56,8 @@ function step(dt) {
   updatePlayer(dt);
   for (const a of actors) if (!a.isPlayer && a.alive) updateBot(a, dt);
   updateStorm(dt);
-  updateLoot(time);
+  updateLoot(time, dt);
+  updateRaising(dt); updateSupport(dt);
   if (state !== 'play') return;
   cameraPose(player.pos);                    // aim from the simulated position
   updatePlayerActions(dt);
@@ -75,10 +77,6 @@ function present(dt, alpha) {
     animate(a, dt);
   }
   updateCamera(dt);
-  for (const b of builds.values()) {
-    if (b.shake > 0) { b.shake -= dt; b.mesh.position.x = b.shake > 0 ? rand(-.05, .05) : 0; }
-    if (b.grow > 0) { b.grow = Math.max(0, b.grow - dt * 7); b.mesh.position.y = -b.grow * b.grow * 1.1; }
-  }
 }
 
 let last = performance.now(), acc = 0;
@@ -129,6 +127,7 @@ function frame(now) {
   placeSun(menu ? STAGE : player.view);
   if (!menu) updateScenery(dt);
   sky.position.copy(camera.position);
+  flushChunks();
   renderer.render(scene, camera);
 }
 

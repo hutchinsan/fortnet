@@ -84,34 +84,34 @@ function updateHud(dt) {
     n.el.style.opacity = Math.min(1, n.life * 3);
   }
 
-  const gi = gunIndex(p), w = WEAPONS[gi], g = p.guns[gi];
+  const gi = gunIndex(p), w = WEAPONS[gi], g = heldItem(p);
   const gap = 4 + (w && !building ? (w.spread + playerSpread()) * 500 : 0);
   $('cross').children[0].style.top = -gap - 9 + 'px'; $('cross').children[1].style.top = gap + 'px';
   $('cross').children[2].style.left = -gap - 9 + 'px'; $('cross').children[3].style.left = gap + 'px';
 
   const chest = chests.find(c => c.pos.distanceTo(p.pos) < 2.6);
   const prompt = edit ? `${edit.b.type === 'stairs' ? 'Drag across tiles to turn' : 'Select tiles to remove'} · [${keyName(cfg.binds.edit)}] confirm · [${keyName(cfg.binds.reset)}] reset`
-    : chest ? `[${keyName(cfg.binds.use)}] OPEN CHEST` : p.drink > 0 ? 'DRINKING…' : '';
+    : chest ? `[${keyName(cfg.binds.use)}] OPEN CHEST` : swapTarget() ? `[${keyName(cfg.binds.use)}] SWAP FOR HELD ITEM` : p.drink > 0 ? 'DRINKING…' : '';
   const left = Math.max(0, Math.ceil(storm.t));
   const stats = `👥 ${actors.filter(a => a.alive).length} ALIVE<br>🎯 ${p.kills} ELIMS<br>` +
     (storm.i < PHASES.length ? `🌀 ${storm.shrinking ? 'SHRINKING' : 'STORM IN'} ${left}s` : '🌀 FINAL STORM') +
     (inStorm(p.pos) ? '<br><span style="color:#d49bff">GET TO THE CIRCLE!</span>' : '');
-  const binds = ['pickaxe', 'gun1', 'gun2', 'gun3', 'potion'];
-  const slots = binds.map((b, i) => {
-    const active = !building && p.slot === i ? ' on' : '';
-    const label = i === PICK ? 'PICKAXE<p>⛏</p>' : i === POTION ? `POTION<p>${p.potions}</p>`
-      : `${WEAPONS[i-1].name}${'★'.repeat(p.guns[i-1].tier)}<p>${p.guns[i-1].ammo}</p>`;
-    return `<div class="slot${active}"><small>${keyName(cfg.binds[b])}</small>${label}</div>`;
+  const slots = SLOT_BINDS.map((b, i) => {
+    const active = !building && p.slot === i ? ' on' : '', it = p.inv[i - 1];
+    const label = i === PICK ? 'PICKAXE<p>⛏</p>' : !it ? '<p>–</p>' : it.kind === 'potion' ? `POTION<p>${it.n}</p>` : `${WEAPONS[it.id].name}<p>${it.ammo}</p>`;
+    const edge = it?.kind === 'gun' ? ` style="border-bottom-color:${RARITY[it.tier].color}"` : '';
+    return `<div class="slot${active}"${edge}><small>${keyName(cfg.binds[b])}</small>${label}</div>`;
   }).join('');
-  const ammo = building || !w ? '' : p.reloading > 0 ? 'RELOADING…' : `${g.ammo} / ${g.reserve}`;
-  const mats = `🪵 ${p.mats} WOOD`;
-  const bar = building ? PIECES.map(t => (t === piece ? '▶ ' : '') + `[${keyName(cfg.binds[t])}] ${t.toUpperCase()}`).join('  ')
-    : `[${keyName(cfg.binds.build)}] build`;
+  const ammo = building || !w ? '' : p.reloading > 0 ? 'RELOADING…' : `${g.ammo} / ${p.ammo[gi]}`;
+  const icons = { wood:'🪵', brick:'🧱', metal:'⚙️' };
+  const mats = MAT_IDS.map(m => `<span class="${m === p.mat ? 'cur' : ''}">${icons[m]} ${p.mats[m]}</span>`).join('');
+  const bar = building ? PIECES.map(t => (t === piece ? '▶ ' : '') + `[${keyName(cfg.binds[t])}] ${PIECE_NAMES[t]}`).join('  ') + `  ·  [${keyName(cfg.binds.material)}] material`
+    : `[${keyName(cfg.binds.build)}] build  ·  [${keyName(cfg.binds.inventory)}] inventory`;
   const key = stats + slots + ammo + mats + bar + prompt;
   if (key !== hudCache) {                             // only touch the DOM on change
     hudCache = key;
     $('stats').innerHTML = stats; $('slots').innerHTML = slots; $('prompt').textContent = prompt;
-    $('ammo').textContent = ammo; $('mats').textContent = mats; $('buildbar').textContent = bar;
+    $('ammo').textContent = ammo; $('mats').innerHTML = mats; $('buildbar').textContent = bar;
   }
   drawMap(mini, 200);
   $('bigmap').classList.toggle('hidden', !mapOpen);

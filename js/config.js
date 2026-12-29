@@ -13,7 +13,7 @@ const WEAPONS = [
   { name:'SMG',     mag:35, rate:.075, dmg:16, pellets:1, spread:.022, reload:1.8, near:25, far:90,  auto:true,  kick:.005 }
 ];
 // Inventory slots: 0 pickaxe, 1-3 guns, 4 shield potion
-const PICK = 0, POTION = 4;
+const PICK = 0;
 const POIS = [
   { name:'Middle Mart',  x:0,    z:0 },     { name:'Rusty Roofs',  x:-200, z:-180 },
   { name:'Palm Depot',   x:190,  z:-150 },  { name:'Lookout Farm', x:20,   z:210 },
@@ -42,10 +42,10 @@ const BINDS = [
   ['forward','Move forward','KeyW'], ['back','Move back','KeyS'], ['left','Strafe left','KeyA'], ['right','Strafe right','KeyD'],
   ['jump','Jump / mantle','Space'], ['sprint','Sprint','ShiftLeft'], ['crouch','Crouch / slide','ControlLeft'],
   ['fire','Fire / place / select','Mouse0'], ['aim','Aim down sights','Mouse2'], ['reload','Reload','KeyR'], ['use','Use / open chest','KeyE'],
-  ['pickaxe','Harvesting tool','Digit1'], ['gun1','Weapon slot 2 (AR)','Digit2'], ['gun2','Weapon slot 3 (Shotgun)','Digit3'],
-  ['gun3','Weapon slot 4 (SMG)','Digit4'], ['potion','Weapon slot 5 (Potion)','Digit5'],
+  ['pickaxe','Harvesting tool','Digit1'], ['slot1','Item slot 1','Digit2'], ['slot2','Item slot 2','Digit3'],
+  ['slot3','Item slot 3','Digit4'], ['slot4','Item slot 4','Digit5'], ['slot5','Item slot 5','Digit6'], ['inventory','Inventory','Tab'],
   ['build','Build / combat toggle','KeyQ'], ['wall','Wall','KeyZ'], ['floor','Floor','KeyX'], ['stairs','Stairs','KeyC'], ['roof','Roof','KeyV'],
-  ['edit','Edit / confirm edit','KeyG'], ['reset','Reset edit','Mouse2'], ['map','Map','KeyM']
+  ['edit','Edit / confirm edit','KeyG'], ['reset','Reset edit','Mouse2'], ['material','Change material (building)','Mouse2'], ['map','Map','KeyM']
 ];
 const DEFAULTS = { sens:1, ads:.65, fov:75, volume:.5, shadows:true, turbo:true, releaseConfirm:false, toggleCrouch:false,
   fullscreen:true, autoRes:true, showFps:false, rawMouse:true, skin:0, binds:Object.fromEntries(BINDS.map(b => [b[0], b[2]])) };
